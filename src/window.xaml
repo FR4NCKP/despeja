@@ -48,6 +48,33 @@
       <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#EAEEF2"/></Trigger></Style.Triggers>
     </Style>
 
+    <Style x:Key="Mode" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="B" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,3" Padding="2,8,2,8">
+              <ContentPresenter HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <DataTrigger Binding="{Binding Selected}" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="#BF4305"/></DataTrigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="#18222D"/></Trigger>
+        <DataTrigger Binding="{Binding Selected}" Value="True"><Setter Property="Foreground" Value="#18222D"/><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource Base}">
+      <Setter Property="Padding" Value="4,2"/>
+      <Setter Property="Margin" Value="-5,0,0,0"/>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#E3E9EF"/></Trigger></Style.Triggers>
+    </Style>
+
     <Style x:Key="Tab" TargetType="Button" BasedOn="{StaticResource Outline}">
       <Style.Triggers>
         <DataTrigger Binding="{Binding Selected}" Value="True">
@@ -76,6 +103,23 @@
       </Style.Triggers>
     </Style>
 
+    <DataTemplate x:Key="ActionsTemplate">
+      <Grid>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Visibility="{Binding IconsVis}">
+        <Button Style="{StaticResource Icon}" Tag="open" Content="&#xE838;" ToolTip="Ver en el Explorador"
+                AutomationProperties.Name="{Binding FolderName}" Visibility="{Binding FolderVis}"/>
+        <Button Style="{StaticResource Trash}" Tag="trash" Content="&#xE74D;" ToolTip="{Binding TrashTip}"
+                AutomationProperties.Name="{Binding TrashName}" Visibility="{Binding TrashVis}"/>
+        <Button Style="{StaticResource Outline}" Tag="open" Content="{Binding OpenLabel}" Visibility="{Binding OpenVis}" Margin="0,0,8,0"/>
+      </StackPanel>
+      <StackPanel Orientation="Horizontal" Visibility="{Binding ConfirmVis}">
+        <Button Style="{StaticResource Primary}" Tag="confirm" Content="{Binding ConfirmLabel}" Padding="12,7"/>
+        <Button Style="{StaticResource Outline}" Tag="cancel" Content="Cancelar" Margin="8,0"/>
+      </StackPanel>
+      <TextBlock Text="Eliminando…" Foreground="{StaticResource Muted}" Visibility="{Binding WorkingVis}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+    </Grid>
+    </DataTemplate>
+
     <DataTemplate x:Key="RowTemplate">
       <Border BorderBrush="#E4E9ED" BorderThickness="0,1,0,0" Padding="18,11,10,11">
         <Grid>
@@ -87,23 +131,42 @@
             <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
             <TextBlock Text="{Binding Status}" Visibility="{Binding StatusVis}" Foreground="#A23803" FontSize="13" FontWeight="SemiBold"
                        TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="{Binding Warning}" Visibility="{Binding WarningVis}" Foreground="#A23803" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
           </StackPanel>
           <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"
                      Margin="20,0,14,0" Typography.NumeralAlignment="Tabular"/>
-          <Grid Grid.Column="2" VerticalAlignment="Center">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Visibility="{Binding IconsVis}">
-              <Button Style="{StaticResource Icon}" Tag="open" Content="&#xE838;" ToolTip="Ver en el Explorador"
-                      AutomationProperties.Name="{Binding FolderName}" Visibility="{Binding FolderVis}"/>
-              <Button Style="{StaticResource Trash}" Tag="trash" Content="&#xE74D;" ToolTip="{Binding TrashTip}"
-                      AutomationProperties.Name="{Binding TrashName}" Visibility="{Binding TrashVis}"/>
-              <Button Style="{StaticResource Outline}" Tag="open" Content="{Binding OpenLabel}" Visibility="{Binding OpenVis}" Margin="0,0,8,0"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Visibility="{Binding ConfirmVis}">
-              <Button Style="{StaticResource Primary}" Tag="confirm" Content="Borrar para siempre" Padding="12,7"/>
-              <Button Style="{StaticResource Outline}" Tag="cancel" Content="Cancelar" Margin="8,0"/>
-            </StackPanel>
-            <TextBlock Text="Eliminando…" Foreground="{StaticResource Muted}" Visibility="{Binding WorkingVis}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-          </Grid>
+          <ContentControl Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource ActionsTemplate}" Focusable="False" VerticalAlignment="Center"/>
+        </Grid>
+      </Border>
+    </DataTemplate>
+
+    <DataTemplate x:Key="FolderTemplate">
+      <Border BorderBrush="#E4E9ED" BorderThickness="0,1,0,0" Padding="18,9,10,9">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto" MinWidth="80"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel VerticalAlignment="Center">
+            <DockPanel HorizontalAlignment="Left">
+              <TextBlock Text="{Binding Glyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="{StaticResource Muted}"
+                         VerticalAlignment="Center" Margin="0,0,10,0"/>
+              <Button Style="{StaticResource Link}" Tag="enter" Visibility="{Binding EnterVis}" ToolTip="{Binding Name}" AutomationProperties.Name="{Binding EnterName}">
+                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              </Button>
+              <TextBlock Text="{Binding Name}" Visibility="{Binding PlainVis}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" Margin="0,3"/>
+            </DockPanel>
+            <Grid Height="5" Margin="26,4,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="{Binding Share}"/><ColumnDefinition Width="{Binding Rest}"/></Grid.ColumnDefinitions>
+              <Border Background="{StaticResource Used}" CornerRadius="2.5" MinWidth="3"/>
+            </Grid>
+            <TextBlock Text="{Binding Detail}" Visibility="{Binding DetailVis}" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="26,5,0,0"/>
+            <TextBlock Text="{Binding Status}" Visibility="{Binding StatusVis}" Foreground="#A23803" FontSize="13" FontWeight="SemiBold"
+                       TextWrapping="Wrap" Margin="26,4,0,0" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="{Binding Warning}" Visibility="{Binding WarningVis}" Foreground="#A23803" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="26,4,0,0"/>
+          </StackPanel>
+          <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"
+                     Margin="20,0,14,0" Typography.NumeralAlignment="Tabular"/>
+          <ContentControl Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource ActionsTemplate}" Focusable="False" VerticalAlignment="Center"/>
         </Grid>
       </Border>
     </DataTemplate>
@@ -112,7 +175,7 @@
   <Grid>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 
-    <StackPanel Margin="28,20,28,16">
+    <StackPanel Margin="28,20,28,0">
       <ItemsControl x:Name="Drives" Focusable="False" Margin="0,0,0,12">
         <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
@@ -150,17 +213,29 @@
         <Border Width="11" Height="11" CornerRadius="3" Background="{StaticResource Used}" Margin="0,1,7,0"/>
         <TextBlock Text="Lo demás" FontSize="13" Margin="0,0,20,0"/>
       </WrapPanel>
+      <ItemsControl x:Name="Modes" Focusable="False" Margin="0,12,0,0">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Button Style="{StaticResource Mode}" Tag="mode" Content="{Binding Label}" AutomationProperties.Name="{Binding FullName}" Margin="0,0,24,0"/>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
     </StackPanel>
 
     <Border Grid.Row="1" Background="#E6EBEF">
       <Grid>
-        <TextBlock x:Name="Message" Margin="28,9" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <DockPanel Margin="28,0">
+          <Button x:Name="EmptyBin" DockPanel.Dock="Right" Style="{StaticResource Primary}" Tag="empty" Padding="12,5" Margin="16,5,0,5" Visibility="Collapsed"/>
+          <TextBlock x:Name="Message" Margin="0,9" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
         <ProgressBar x:Name="Progress" IsIndeterminate="True" Height="3" VerticalAlignment="Bottom" BorderThickness="0"
                      Background="Transparent" Foreground="{StaticResource Junk}" Visibility="Hidden"/>
       </Grid>
     </Border>
 
-    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False">
+    <ScrollViewer x:Name="Scroller" Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False">
+      <Grid>
       <ItemsControl x:Name="Sections" Margin="28,4,28,28" Focusable="False">
         <ItemsControl.ItemTemplate>
           <DataTemplate>
@@ -174,6 +249,25 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+      <StackPanel x:Name="FolderView" Margin="28,16,28,28" Visibility="Collapsed">
+        <ItemsControl x:Name="Crumbs" Focusable="False" Margin="0,0,0,10">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Foreground="{StaticResource Muted}"
+                           VerticalAlignment="Center" Margin="4,0,8,0" Visibility="{Binding ArrowVis}"/>
+                <Button Style="{StaticResource Link}" Tag="crumb" Content="{Binding Label}" FontSize="16" FontWeight="SemiBold" AutomationProperties.Name="{Binding FullName}"/>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Border Background="White" CornerRadius="8" BorderBrush="#DCE2E8" BorderThickness="1,0,1,1">
+          <ItemsControl x:Name="Folders" ItemTemplate="{StaticResource FolderTemplate}" Focusable="False"/>
+        </Border>
+        <TextBlock x:Name="FolderRest" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+      </StackPanel>
+      </Grid>
     </ScrollViewer>
   </Grid>
 </Window>

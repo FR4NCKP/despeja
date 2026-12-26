@@ -8,16 +8,18 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Markup;
+using System.Windows.Threading;
 
 [assembly: AssemblyTitle("Despeja")]
 [assembly: AssemblyDescription("Libera espacio en tu disco")]
 [assembly: AssemblyProduct("Despeja")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace Despeja
@@ -51,21 +53,59 @@ namespace Despeja
         {
             get
             {
-                if (Entry.Kind == Kind.RecycleFile) return "Mover a la Papelera";
+                if (Entry.Kind == Kind.Recycle) return "Mover a la Papelera";
                 return Entry.Admin ? "Eliminar (Windows te pedirá permiso)" : "Eliminar";
             }
         }
         public string TrashName { get { return "Eliminar " + Name; } }
         public string FolderName { get { return "Ver " + Name + " en el Explorador"; } }
 
-        static Visibility Vis(bool on) { return on ? Visibility.Visible : Visibility.Collapsed; }
+        public string Warning { get { return Entry.Warning; } }
+        public string ConfirmLabel { get { return Entry.Kind == Kind.Recycle ? "Mover a la Papelera" : "Borrar para siempre"; } }
+
+        protected static Visibility Vis(bool on) { return on ? Visibility.Visible : Visibility.Collapsed; }
         public Visibility StatusVis { get { return Vis(status != ""); } }
+        public Visibility DetailVis { get { return Vis(!string.IsNullOrEmpty(Detail)); } }
+        public Visibility WarningVis { get { return Vis(confirming && Warning != ""); } }
         public Visibility IconsVis { get { return Vis(!confirming && !working); } }
         public Visibility ConfirmVis { get { return Vis(confirming && !working); } }
         public Visibility WorkingVis { get { return Vis(working); } }
-        public Visibility TrashVis { get { return Vis(Entry.Kind != Kind.OpenOnly); } }
+        public Visibility TrashVis { get { return Vis(Entry.Kind != Kind.OpenOnly && Entry.Kind != Kind.ViewOnly); } }
         public Visibility OpenVis { get { return Vis(Entry.Kind == Kind.OpenOnly); } }
         public Visibility FolderVis { get { return Vis(Entry.Targets.Count > 0 || Entry.Kind == Kind.RecycleBin); } }
+    }
+
+    /// Una fila de la vista de carpetas.
+    public class FolderRow : Row
+    {
+        public readonly Node Node;
+        readonly double share;
+
+        public FolderRow(Node node, Entry entry, double share) : base(entry, node.Size) { Node = node; this.share = share; }
+
+        public string Glyph { get { return Node.IsFolder ? "\uE8B7" : "\uE8A5"; } }
+        public string EnterName { get { return "Entrar en " + Name; } }
+        public Visibility EnterVis { get { return Vis(Node.IsFolder); } }
+        public Visibility PlainVis { get { return Vis(!Node.IsFolder); } }
+        public GridLength Share { get { return new GridLength(share, GridUnitType.Star); } }
+        public GridLength Rest { get { return new GridLength(1 - share, GridUnitType.Star); } }
+    }
+
+    public class Crumb
+    {
+        public Node Node;
+        public string Label { get { return Node.Name.TrimEnd('\\'); } }
+        public string FullName { get { return "Ir a " + Node.Path; } }
+        public Visibility ArrowVis { get { return Node.Parent == null ? Visibility.Collapsed : Visibility.Visible; } }
+    }
+
+    public class ModeTab : Notifier
+    {
+        bool selected;
+        public string Label { get; set; }
+        public bool Folders;
+        public bool Selected { get { return selected; } set { selected = value; Changed(); } }
+        public string FullName { get { return Label + (selected ? ", elegido" : ""); } }
     }
 
     public class DriveTab : Notifier
@@ -110,8 +150,9 @@ namespace Despeja
         readonly Window window;
         readonly Section safe = new Section("Basura segura", "Se borra con un clic. Windows y tus programas la vuelven a crear si la necesitan.");
         readonly Section maybe = new Section("Tal vez ya no lo necesites", "Revisa antes de borrar: aquí hay cosas que quizá sigas usando.");
-        readonly Section downloads = new Section("Descargas olvidadas", "Archivos grandes con más de un mes. Van a la Papelera, así que puedes recuperarlos.");
+        readonly Section downloads = new Section("Descargas olvidadas", "Archivos y carpetas de más de 20 MB con más de un mes. Van a la Papelera, así que puedes recuperarlos.");
         readonly Section files = new Section("Archivos grandes y antiguos", "Videos, comprimidos e imágenes de disco sin cambios en 3 meses. Pueden ser personales: revísalos. Van a la Papelera.");
+        readonly Section leftovers = new Section("Restos de programas", "No encontré instalado el programa de estas carpetas y llevan 2 meses sin cambios. Van a la Papelera.");
         readonly Section programs = new Section("Programas que más ocupan", "El tamaño es el que declara cada programa.");
         readonly Section[] sections;
         readonly List<DriveTab> drives = Catalog.Drives().Select(d => new DriveTab(d)).ToList();
@@ -119,6 +160,12 @@ namespace Despeja
         long freed;
         bool busy;
         bool cleaning;
+        readonly ObservableCollection<Row> folders = new ObservableCollection<Row>();
+        readonly ModeTab[] modes = { new ModeTab { Label = "Qué puedo borrar", Selected = true }, new ModeTab { Label = "Qué ocupa espacio", Folders = true } };
+        Node tree;      // disco medido; null si hay que volver a medir
+        Node here;      // carpeta abierta
+        int treeId;
+        bool emptying;  // se pidió vaciar la Papelera y falta confirmar
         int scanId; // cambiar de disco deja sin efecto el análisis anterior
 
         static void Main2(string[] args)
@@ -158,12 +205,14 @@ namespace Despeja
             using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("window.xaml"))
                 window = (Window)XamlReader.Load(s);
 
-            sections = new[] { safe, maybe, downloads, files, programs };
+            sections = new[] { safe, maybe, downloads, leftovers, files, programs };
             Get<ItemsControl>("Sections").ItemsSource = sections;
             foreach (DriveTab tab in drives) tab.Selected = tab.Root == drive;
             var tabs = Get<ItemsControl>("Drives");
             tabs.ItemsSource = drives;
             if (drives.Count < 2) tabs.Visibility = Visibility.Collapsed;
+            Get<ItemsControl>("Modes").ItemsSource = modes;
+            Get<ItemsControl>("Folders").ItemsSource = folders;
             window.AddHandler(Button.ClickEvent, new RoutedEventHandler(OnClick));
             window.Loaded += async delegate { await Scan(); };
         }
@@ -185,7 +234,7 @@ namespace Despeja
             var info = new DriveInfo(drive);
             long used = info.TotalSize - info.TotalFreeSpace;
             long junk = Math.Min(used, safe.Rows.Sum(r => r.Size));
-            long review = Math.Min(used - junk, maybe.Rows.Concat(downloads.Rows).Concat(files.Rows).Sum(r => r.Size));
+            long review = Math.Min(used - junk, maybe.Rows.Concat(downloads.Rows).Concat(leftovers.Rows).Concat(files.Rows).Sum(r => r.Size));
 
             Get<TextBlock>("Free").Text = Size(info.AvailableFreeSpace);
             Get<TextBlock>("Total").Text = "libres de " + Size(info.TotalSize) + " en el disco " + drive.TrimEnd('\\');
@@ -206,6 +255,10 @@ namespace Despeja
         async Task Scan()
         {
             int id = ++scanId;
+            treeId++;
+            tree = null;
+            folders.Clear();
+            Get<ItemsControl>("Crumbs").ItemsSource = null;
             string d = drive;
             string name = d.TrimEnd('\\');
             foreach (Section s in sections) s.Rows.Clear();
@@ -215,6 +268,7 @@ namespace Despeja
             await Fill(id, downloads, () => Catalog.OldDownloads(d));
             await Fill(id, programs, () => Catalog.BigPrograms(d));
             await Fill(id, maybe, () => Catalog.Maybe(d));
+            await Fill(id, leftovers, () => Leftovers.Find(d));
             if (id == scanId) Say("Buscando archivos grandes en " + name + "…");
             await Fill(id, files, () => Catalog.BigFiles(d, () => id != scanId));
             if (id != scanId) return;
@@ -222,7 +276,83 @@ namespace Despeja
                 ? "Análisis listo. Nada se borra hasta que pulses un icono de basura."
                 : "Análisis listo. No encontré basura en " + name + ".");
             SetBusy(false);
+            if (FolderMode) await MeasureTree();
         }
+
+        // ---------- Vista de carpetas ----------
+
+        bool FolderMode { get { return modes[1].Selected; } }
+
+        async Task SwitchMode(ModeTab chosen)
+        {
+            foreach (ModeTab m in modes) m.Selected = m == chosen;
+            Get<ItemsControl>("Sections").Visibility = FolderMode ? Visibility.Collapsed : Visibility.Visible;
+            Get<StackPanel>("FolderView").Visibility = FolderMode ? Visibility.Visible : Visibility.Collapsed;
+            Get<ScrollViewer>("Scroller").ScrollToTop();
+            if (!FolderMode)
+            {
+                if (measuring) { treeId++; measuring = false; SetBusy(false); Say("Dejé de medir las carpetas."); }
+                foreach (Section s in sections)
+                    foreach (Row gone in s.Rows.Where(r => r.Entry.Kind == Kind.Recycle && !Exists(r.Entry)).ToList()) s.Rows.Remove(gone);
+                UpdateTotals();
+            }
+            else if (tree == null && !busy) await MeasureTree(); // si hay un análisis en curso, él lo inicia al terminar
+        }
+
+        bool measuring;
+
+        async Task MeasureTree()
+        {
+            int id = ++treeId;
+            string d = drive;
+            string name = d.TrimEnd('\\');
+            long seen = 0;
+            measuring = true;
+            SetBusy(true);
+            Say("Midiendo las carpetas de " + name + "…");
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            timer.Tick += delegate { if (id == treeId) Say("Midiendo las carpetas de " + name + "… " + Size(Interlocked.Read(ref seen))); };
+            timer.Start();
+            Node root;
+            try { root = await Task.Run(() => Node.Measure(d, () => id != treeId, n => Interlocked.Exchange(ref seen, n))); }
+            finally { timer.Stop(); }
+            if (id != treeId || root == null) return;
+            measuring = false;
+            tree = root;
+            SetBusy(false);
+            Show(tree);
+            Say("Entra en una carpeta para ver qué ocupa dentro.");
+        }
+
+        void Show(Node node)
+        {
+            here = node;
+            folders.Clear();
+            var path = new List<Crumb>();
+            for (Node n = node; n != null; n = n.Parent) path.Insert(0, new Crumb { Node = n });
+            Get<ItemsControl>("Crumbs").ItemsSource = path;
+
+            const long small = 1L << 20;
+            double biggest = node.Children.Count > 0 ? Math.Max(1, node.Children[0].Size) : 1;
+            long shown = 0;
+            foreach (Node child in node.Children.Where(c => c.Size >= small).Take(60))
+            {
+                string why = Guard.WhyNot(child.Path);
+                if (child.Path.Equals(Catalog.Windows, StringComparison.OrdinalIgnoreCase)) why += " Ocupa algo menos de lo que se ve, porque reutiliza archivos.";
+                Entry e = Catalog.Recycle(child.Path, child.Size, why ?? "");
+                if (why != null) e.Kind = Kind.ViewOnly;
+                e.AskFirst = true;
+                if (e.Warning == "" && Guard.HoldsSettings(child.Path)) e.Warning = "Guarda datos de un programa: podrías perder sus ajustes o partidas.";
+                folders.Add(new FolderRow(child, e, child.Size / biggest));
+                shown += child.Size;
+            }
+            long rest = node.Size - shown;
+            Get<TextBlock>("FolderRest").Text = node.Size < small ? "Esta carpeta está casi vacía, o Windows no permite medirla."
+                : rest >= small ? "Además, " + Size(rest) + " en archivos y carpetas más pequeños." : "";
+            Get<ScrollViewer>("Scroller").ScrollToTop();
+        }
+
+        static bool Exists(Entry e) { return e.Targets.Any(t => File.Exists(t.Path) || Directory.Exists(t.Path)); }
 
         async Task Fill(int id, Section section, Func<List<Entry>> source)
         {
@@ -256,8 +386,26 @@ namespace Despeja
             string action = button.Tag as string;
 
             if (action == "open") { Open(row); return; }
+            var mode = button.DataContext as ModeTab;
+            if (mode != null)
+            {
+                if (cleaning || mode.Selected) return;
+                HideBinButton();
+                try { await SwitchMode(mode); }
+                catch (Exception ex) { measuring = false; SetBusy(false); Say("Algo falló: " + ex.Message); }
+                return;
+            }
             var tab = button.DataContext as DriveTab;
             if (tab != null ? cleaning || tab.Selected : busy) return;
+            if (action == "empty")
+            {
+                if (!emptying) { AskToEmpty(); return; }
+                HideBinButton();
+                action = "confirm";
+                row = BinRow;
+                if (row == null) return;
+            }
+            else HideBinButton();
             try
             {
                 if (tab != null)
@@ -267,12 +415,14 @@ namespace Despeja
                     await Scan();
                     return;
                 }
-                if (action == "refresh") await Scan();
+                if (action == "refresh") { if (FolderMode) await MeasureTree(); else await Scan(); }
+                else if (action == "enter") Show(((FolderRow)row).Node);
+                else if (action == "crumb") Show(((Crumb)button.DataContext).Node);
                 else if (action == "all") await CleanAll();
                 else if (action == "cancel") row.Confirming = false;
-                else if (action == "trash" && row.Entry.Irreversible)
+                else if (action == "trash" && row.Entry.AskFirst)
                 {
-                    foreach (Row other in maybe.Rows) other.Confirming = false;
+                    foreach (Row other in sections.SelectMany(s => s.Rows).Concat(folders)) other.Confirming = false;
                     row.Confirming = true;
                 }
                 else if (action == "trash" || action == "confirm")
@@ -283,8 +433,9 @@ namespace Despeja
             }
             catch (Exception ex)
             {
-                foreach (Row r in sections.SelectMany(s => s.Rows)) r.Working = false;
+                foreach (Row r in sections.SelectMany(s => s.Rows).Concat(folders)) r.Working = false;
                 cleaning = false;
+                measuring = false;
                 Say("Algo falló: " + ex.Message);
                 SetBusy(false);
             }
@@ -304,6 +455,32 @@ namespace Despeja
                 }
             }
             catch (Win32Exception ex) { Say("No se pudo abrir: " + ex.Message); }
+        }
+
+        // ---------- Vaciar la Papelera desde el aviso ----------
+
+        Row BinRow { get { return maybe.Rows.FirstOrDefault(r => r.Entry.Kind == Kind.RecycleBin); } }
+
+        void OfferToEmpty()
+        {
+            if (BinRow == null) return;
+            var b = Get<Button>("EmptyBin");
+            b.Content = "Vaciar ahora";
+            b.Visibility = Visibility.Visible;
+        }
+
+        void AskToEmpty()
+        {
+            if (BinRow == null) { HideBinButton(); return; }
+            emptying = true;
+            Get<Button>("EmptyBin").Content = "Sí, vaciar";
+            Say("Se borrará para siempre todo lo que hay en la Papelera (" + BinRow.SizeText + "), también lo que ya estaba.");
+        }
+
+        void HideBinButton()
+        {
+            emptying = false;
+            Get<Button>("EmptyBin").Visibility = Visibility.Collapsed;
         }
 
         // ---------- Limpieza ----------
@@ -335,12 +512,15 @@ namespace Despeja
 
                 row.Working = true;
                 Say("Eliminando " + e.Name + "…");
-                if (e.Kind == Kind.RecycleFile)
+                if (e.Kind == Kind.Recycle)
                 {
-                    bool ok = Cleaner.SendToRecycleBin(e.Targets[0].Path, new WindowInteropHelper(window).Handle);
+                    bool ok = await Cleaner.Recycle(e.Targets[0].Path, new WindowInteropHelper(window).Handle);
                     row.Working = false;
-                    if (ok || !File.Exists(e.Targets[0].Path)) { downloads.Rows.Remove(row); files.Rows.Remove(row); recycled = true; }
-                    else row.Status = "No se pudo mover. Puede estar abierto en otro programa.";
+                    if (!ok && Exists(e)) { row.Status = "No se pudo mover completo. Puede estar abierto en otro programa."; continue; }
+                    recycled = true;
+                    foreach (Section s in sections) s.Rows.Remove(row);
+                    var folder = row as FolderRow;
+                    if (folder != null) { folder.Node.Remove(); Show(here); }
                     continue;
                 }
                 if (e.Kind == Kind.RecycleBin)
@@ -369,7 +549,8 @@ namespace Despeja
                 }
             }
 
-            if (recycled) await RefreshBin();
+            if (!FolderMode) tree = null; // las carpetas cambiaron: se miden otra vez al volver a verlas
+            if (recycled) { await RefreshBin(); OfferToEmpty(); }
             long gained = freed - before;
             if (gained > 0) Say("Liberaste " + Size(gained) + ". En total: " + Size(freed) + ".");
             else if (recycled) Say("Se movió a la Papelera. Vacíala para recuperar el espacio.");

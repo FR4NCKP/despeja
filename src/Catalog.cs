@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 namespace Despeja
 {
-    public enum Kind { Paths, RecycleBin, RecycleFile, OpenOnly }
+    public enum Kind { Paths, RecycleBin, Recycle, OpenOnly, ViewOnly }
 
     public class Entry
     {
@@ -21,7 +21,8 @@ namespace Despeja
         public string Process;               // si está abierto, hay que cerrarlo antes
         public string ProcessName;
         public bool Admin;
-        public bool Irreversible;            // contiene cosas del usuario: pide confirmación
+        public bool AskFirst;                // contiene cosas del usuario: pide confirmación
+        public string Warning = "";          // lo que conviene saber al confirmar
         public string OpenUri;               // para OpenOnly
         public string OpenLabel;
         public long KnownSize = -1;          // tamaño ya conocido, no hay que medir
@@ -32,13 +33,13 @@ namespace Despeja
         const long MB = 1L << 20;
 
         static string Env(string name) { return Environment.GetEnvironmentVariable(name) ?? ""; }
-        static readonly string Local = Env("LOCALAPPDATA");
-        static readonly string Roaming = Env("APPDATA");
-        static readonly string Profile = Env("USERPROFILE");
-        static readonly string Windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        public static readonly string Local = Env("LOCALAPPDATA");
+        public static readonly string Roaming = Env("APPDATA");
+        public static readonly string Profile = Env("USERPROFILE");
+        public static readonly string Windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         public static readonly string SystemDrive = Path.GetPathRoot(Windows);
 
-        static bool IsOn(string drive, string path)
+        public static bool IsOn(string drive, string path)
         {
             return path.StartsWith(drive, StringComparison.OrdinalIgnoreCase);
         }
@@ -191,17 +192,17 @@ namespace Despeja
             list.Add(new Entry
             {
                 Id = "bin", Name = "Papelera de reciclaje", Detail = "Lo que ya habías eliminado. Al vaciarla no se puede recuperar.",
-                Kind = Kind.RecycleBin, Irreversible = true
+                Kind = Kind.RecycleBin, AskFirst = true
             });
 
             Entry clip = Make("clipchamp", "Proyectos de Clipchamp", "Incluye tus proyectos y videos sin exportar. No se pueden recuperar.",
                 L(@"Packages\Clipchamp.Clipchamp_yxz26nhyzhsrt\LocalState\EBWebView"));
-            clip.Irreversible = true; clip.Process = "Clipchamp"; clip.ProcessName = "Clipchamp";
+            clip.AskFirst = true; clip.Process = "Clipchamp"; clip.ProcessName = "Clipchamp";
             list.Add(clip);
 
             Entry ollama = Make("ollama", "Modelos de IA de Ollama", "Modelos descargados. Si creaste alguno propio, se pierde.",
                 U(@".ollama\models"));
-            ollama.Irreversible = true; ollama.Process = "ollama"; ollama.ProcessName = "Ollama";
+            ollama.AskFirst = true; ollama.Process = "ollama"; ollama.ProcessName = "Ollama";
             list.Add(ollama);
 
             list.Add(Make("hf", "Modelos de IA de Hugging Face", "Modelos descargados por programas de voz o texto. Se bajan de nuevo al usarlos.",
@@ -234,7 +235,7 @@ namespace Despeja
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
         static extern string SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token);
 
-        static string DownloadsFolder()
+        public static string DownloadsFolder()
         {
             try { return SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, IntPtr.Zero); }
             catch (Exception) { return ""; } // el perfil no tiene carpeta de Descargas
@@ -243,21 +244,26 @@ namespace Despeja
         /// Grande, sin cambios desde hace días y guardado de verdad en el disco.
         static bool IsForgotten(FileInfo f, long minSize, int days)
         {
-            const int cloud = 0x401000; // archivos de OneDrive que solo están en la nube
             DateTime limit = DateTime.Now.AddDays(-days);
             return f.Length >= minSize && f.CreationTime < limit && f.LastWriteTime < limit
-                && ((int)f.Attributes & cloud) == 0 && (f.Attributes & FileAttributes.ReparsePoint) == 0;
+                && Cleaner.OnDisk(f) > 0 && !Cleaner.IsLink(f);
         }
 
-        static Entry FileEntry(FileInfo f, string detail)
+        /// Un archivo o carpeta del usuario: siempre va a la Papelera.
+        public static Entry Recycle(string path, long size, string detail)
         {
-            Entry e = Make("file", f.Name, detail, f.FullName);
-            e.Kind = Kind.RecycleFile;
-            e.KnownSize = f.Length;
+            Entry e = Make("file", Path.GetFileName(path), detail, path);
+            e.Kind = Kind.Recycle;
+            e.KnownSize = size;
+            if (Guard.InCloud(path))
+            {
+                e.AskFirst = true;
+                e.Warning = "Está en OneDrive: también se borrará de la nube y de tus otros equipos.";
+            }
             return e;
         }
 
-        static string Date(DateTime d) { return d.ToString("d 'de' MMMM 'de' yyyy", Ui.Spanish); }
+        public static string Date(DateTime d) { return d.ToString("d 'de' MMMM 'de' yyyy", Ui.Spanish); }
 
         public static List<Entry> OldDownloads(string drive)
         {
@@ -269,7 +275,16 @@ namespace Despeja
                 foreach (FileInfo f in new DirectoryInfo(folder).GetFiles()
                     .Where(f => IsForgotten(f, 20 * MB, 30))
                     .OrderByDescending(f => f.Length).Take(30))
-                    list.Add(FileEntry(f, "En Descargas desde el " + Date(f.CreationTime) + "."));
+                    list.Add(Recycle(f.FullName, f.Length, "En Descargas desde el " + Date(f.CreationTime) + "."));
+
+                foreach (DirectoryInfo d in new DirectoryInfo(folder).GetDirectories())
+                {
+                    if (Cleaner.IsLink(d) || Guard.WhyNot(d.FullName) != null) continue;
+                    DateTime newest;
+                    long size = Cleaner.Survey(d.FullName, out newest);
+                    if (size >= 20 * MB && newest < DateTime.UtcNow.AddDays(-30))
+                        list.Add(Recycle(d.FullName, size, "Carpeta de Descargas, sin cambios desde el " + Date(newest.ToLocalTime()) + "."));
+                }
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -314,7 +329,7 @@ namespace Despeja
                 if (children.Any(c => c.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))) continue;
                 foreach (FileSystemInfo child in children)
                 {
-                    if ((child.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if (Cleaner.IsLink(child)) continue;
                     var dir = child as DirectoryInfo;
                     if (dir != null)
                     {
@@ -324,8 +339,8 @@ namespace Despeja
                     else if (BigTypes.Contains(child.Extension) && IsForgotten((FileInfo)child, 100 * MB, 90)) found.Add((FileInfo)child);
                 }
             }
-            return found.OrderByDescending(f => f.Length).Take(40)
-                .Select(f => FileEntry(f, "Del " + Date(f.LastWriteTime) + ", en " + f.DirectoryName)).ToList();
+            return found.Where(f => Guard.WhyNot(f.FullName) == null).OrderByDescending(f => f.Length).Take(40)
+                .Select(f => Recycle(f.FullName, f.Length, "Del " + Date(f.LastWriteTime) + ", en " + f.DirectoryName)).ToList();
         }
 
         // ---------- Programas ----------
@@ -341,7 +356,7 @@ namespace Despeja
             return char.ToUpperInvariant(SystemDrive[0]);
         }
 
-        static IEnumerable<RegistryKey> InstalledPrograms()
+        public static IEnumerable<RegistryKey> InstalledPrograms()
         {
             const string path = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
             foreach (RegistryHive hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })

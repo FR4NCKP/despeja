@@ -30,6 +30,6 @@ if (-not (Test-Path $ico)) {
     "/win32icon:$ico" "/win32manifest:$PSScriptRoot\app.manifest" "/resource:$PSScriptRoot\window.xaml,window.xaml" `
     "/r:$net\WPF\PresentationFramework.dll" "/r:$net\WPF\PresentationCore.dll" "/r:$net\WPF\WindowsBase.dll" `
     "/r:$net\System.Xaml.dll" "/r:$net\System.ServiceProcess.dll" `
-    "$PSScriptRoot\Cleaner.cs" "$PSScriptRoot\Catalog.cs" "$PSScriptRoot\Ui.cs"
+    "$PSScriptRoot\Cleaner.cs" "$PSScriptRoot\Catalog.cs" "$PSScriptRoot\Folders.cs" "$PSScriptRoot\Ui.cs"
 if ($LASTEXITCODE) { throw 'No se pudo compilar.' }
 Get-Item $out | Select-Object Name, Length

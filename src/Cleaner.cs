@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Despeja
 {
@@ -34,9 +36,30 @@ namespace Despeja
             return path.StartsWith(@"\\") ? path : @"\\?\" + path;
         }
 
-        static bool IsLink(FileSystemInfo f)
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WIN32_FIND_DATA
         {
-            return (f.Attributes & FileAttributes.ReparsePoint) != 0;
+            public uint dwFileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime, ftLastAccessTime, ftLastWriteTime;
+            public uint nFileSizeHigh, nFileSizeLow, dwReserved0, dwReserved1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string cFileName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string cAlternateFileName;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr FindFirstFile(string name, out WIN32_FIND_DATA data);
+        [DllImport("kernel32.dll")]
+        static extern bool FindClose(IntPtr handle);
+
+        /// ¿Lleva a otro lugar? Las carpetas de OneDrive también son "puntos de análisis", pero no son enlaces.
+        public static bool IsLink(FileSystemInfo f)
+        {
+            if ((f.Attributes & FileAttributes.ReparsePoint) == 0) return false;
+            WIN32_FIND_DATA data;
+            IntPtr handle = FindFirstFile(Long(f.FullName).TrimEnd('\\'), out data);
+            if (handle == new IntPtr(-1)) return true; // ante la duda, no se sigue
+            FindClose(handle);
+            return (data.dwReserved0 & 0x20000000) != 0; // IsReparseTagNameSurrogate
         }
 
         static bool OldEnough(FileSystemInfo f, int minAgeHours)
@@ -55,6 +78,7 @@ namespace Despeja
             if (p.Split('\\').Length < 3) return false;
             string[] forbidden =
             {
+                Catalog.Profile, Catalog.Local, Catalog.Roaming,
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -67,11 +91,39 @@ namespace Despeja
             return true;
         }
 
-        static FileSystemInfo[] Children(DirectoryInfo dir)
+        public static FileSystemInfo[] Children(DirectoryInfo dir)
         {
             try { return dir.GetFileSystemInfos(); }
             catch (IOException) { return new FileSystemInfo[0]; }
             catch (UnauthorizedAccessException) { return new FileSystemInfo[0]; }
+        }
+
+        /// Lo que ocupa aquí: los archivos de OneDrive que solo están en la nube no ocupan disco.
+        public static long OnDisk(FileInfo f)
+        {
+            const int cloud = 0x441000; // OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS
+            return ((int)f.Attributes & cloud) != 0 ? 0 : f.Length;
+        }
+
+        /// Tamaño de una carpeta y la fecha de lo último que cambió dentro.
+        public static long Survey(string path, out DateTime newest)
+        {
+            var root = new DirectoryInfo(Long(path));
+            newest = root.CreationTimeUtc;
+            long total = 0;
+            var pending = new Stack<DirectoryInfo>();
+            pending.Push(root);
+            while (pending.Count > 0)
+                foreach (FileSystemInfo child in Children(pending.Pop()))
+                {
+                    if (IsLink(child)) continue;
+                    var dir = child as DirectoryInfo;
+                    if (dir != null) { pending.Push(dir); continue; }
+                    total += OnDisk((FileInfo)child);
+                    if (child.LastWriteTimeUtc > newest) newest = child.LastWriteTimeUtc;
+                    if (child.CreationTimeUtc > newest) newest = child.CreationTimeUtc;
+                }
+            return total;
         }
 
         public static long Measure(IEnumerable<Target> targets)
@@ -211,8 +263,24 @@ namespace Despeja
             SHEmptyRecycleBin(IntPtr.Zero, drive, 7); // sin confirmación, progreso ni sonido
         }
 
+        /// En su propio hilo: mover una carpeta con muchos archivos puede tardar.
+        public static Task<bool> Recycle(string path, IntPtr owner)
+        {
+            var done = new TaskCompletionSource<bool>();
+            var thread = new Thread(delegate()
+            {
+                try { done.SetResult(SendToRecycleBin(path, owner)); }
+                catch (Exception ex) { done.SetException(ex); }
+            });
+            thread.SetApartmentState(ApartmentState.STA); // lo exige el Explorador
+            thread.IsBackground = true;
+            thread.Start();
+            return done.Task;
+        }
+
         public static bool SendToRecycleBin(string path, IntPtr owner)
         {
+            if (Guard.WhyNot(path) != null) return false;
             var op = new SHFILEOPSTRUCT();
             op.hwnd = owner;
             op.wFunc = 3; // FO_DELETE
@@ -220,7 +288,7 @@ namespace Despeja
             // ALLOWUNDO | NOCONFIRMATION | SILENT | WANTNUKEWARNING:
             // si no cabe en la Papelera, Windows avisa antes de borrar para siempre.
             op.fFlags = 0x40 | 0x10 | 0x4 | 0x4000;
-            return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted && !File.Exists(path);
+            return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted && !File.Exists(path) && !Directory.Exists(path);
         }
     }
 }
