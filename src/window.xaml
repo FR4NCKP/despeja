@@ -1,0 +1,179 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Despeja" Width="820" Height="760" MinWidth="640" MinHeight="480"
+        WindowStartupLocation="CenterScreen" Background="#F3F5F7" Foreground="#18222D"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <SolidColorBrush x:Key="Muted" Color="#566371"/>
+    <SolidColorBrush x:Key="Junk" Color="#E8590C"/>
+    <SolidColorBrush x:Key="Review" Color="#F2B84B"/>
+    <SolidColorBrush x:Key="Used" Color="#3B4A5A"/>
+    <SolidColorBrush x:Key="FreeBrush" Color="#DCE2E8"/>
+
+    <Style x:Key="Base" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Foreground" Value="#18222D"/>
+      <Setter Property="Padding" Value="14,8"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="B" CornerRadius="6" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.75"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Base}">
+      <Setter Property="Background" Value="#BF4305"/>
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="18,10"/>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#A23803"/></Trigger></Style.Triggers>
+    </Style>
+
+    <Style x:Key="Outline" TargetType="Button" BasedOn="{StaticResource Base}">
+      <Setter Property="BorderBrush" Value="#C3CCD5"/>
+      <Setter Property="Padding" Value="12,7"/>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#EAEEF2"/></Trigger></Style.Triggers>
+    </Style>
+
+    <Style x:Key="Tab" TargetType="Button" BasedOn="{StaticResource Outline}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Selected}" Value="True">
+          <Setter Property="Background" Value="#3B4A5A"/><Setter Property="BorderBrush" Value="#3B4A5A"/>
+          <Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/>
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+
+    <Style x:Key="Icon" TargetType="Button" BasedOn="{StaticResource Base}">
+      <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+      <Setter Property="FontSize" Value="17"/>
+      <Setter Property="Width" Value="40"/>
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Foreground" Value="#566371"/>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#EAEEF2"/></Trigger></Style.Triggers>
+    </Style>
+
+    <Style x:Key="Trash" TargetType="Button" BasedOn="{StaticResource Icon}">
+      <Setter Property="Foreground" Value="#BF4305"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter Property="Background" Value="#BF4305"/><Setter Property="Foreground" Value="White"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+
+    <DataTemplate x:Key="RowTemplate">
+      <Border BorderBrush="#E4E9ED" BorderThickness="0,1,0,0" Padding="18,11,10,11">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+            <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            <TextBlock Text="{Binding Status}" Visibility="{Binding StatusVis}" Foreground="#A23803" FontSize="13" FontWeight="SemiBold"
+                       TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
+          </StackPanel>
+          <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"
+                     Margin="20,0,14,0" Typography.NumeralAlignment="Tabular"/>
+          <Grid Grid.Column="2" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Visibility="{Binding IconsVis}">
+              <Button Style="{StaticResource Icon}" Tag="open" Content="&#xE838;" ToolTip="Ver en el Explorador"
+                      AutomationProperties.Name="{Binding FolderName}" Visibility="{Binding FolderVis}"/>
+              <Button Style="{StaticResource Trash}" Tag="trash" Content="&#xE74D;" ToolTip="{Binding TrashTip}"
+                      AutomationProperties.Name="{Binding TrashName}" Visibility="{Binding TrashVis}"/>
+              <Button Style="{StaticResource Outline}" Tag="open" Content="{Binding OpenLabel}" Visibility="{Binding OpenVis}" Margin="0,0,8,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Visibility="{Binding ConfirmVis}">
+              <Button Style="{StaticResource Primary}" Tag="confirm" Content="Borrar para siempre" Padding="12,7"/>
+              <Button Style="{StaticResource Outline}" Tag="cancel" Content="Cancelar" Margin="8,0"/>
+            </StackPanel>
+            <TextBlock Text="Eliminando…" Foreground="{StaticResource Muted}" Visibility="{Binding WorkingVis}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+          </Grid>
+        </Grid>
+      </Border>
+    </DataTemplate>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+
+    <StackPanel Margin="28,20,28,16">
+      <ItemsControl x:Name="Drives" Focusable="False" Margin="0,0,0,12">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <Button Style="{StaticResource Tab}" Tag="drive" Content="{Binding Label}" AutomationProperties.Name="{Binding FullName}" Margin="0,0,8,6"/>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel>
+          <TextBlock x:Name="Free" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="44" FontWeight="SemiBold" LineHeight="50"/>
+          <TextBlock x:Name="Total" Foreground="{StaticResource Muted}"/>
+        </StackPanel>
+        <Button x:Name="Refresh" Grid.Column="1" Style="{StaticResource Icon}" Tag="refresh" Content="&#xE72C;" ToolTip="Analizar de nuevo"
+                AutomationProperties.Name="Analizar de nuevo" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <Button x:Name="CleanAll" Grid.Column="2" Style="{StaticResource Primary}" Tag="all" VerticalAlignment="Center"/>
+      </Grid>
+
+      <Border CornerRadius="5" Height="18" Margin="0,18,0,0" Background="{StaticResource FreeBrush}">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="UsedCol"/><ColumnDefinition x:Name="ReviewCol"/><ColumnDefinition x:Name="JunkCol"/><ColumnDefinition x:Name="FreeCol"/>
+          </Grid.ColumnDefinitions>
+          <Border Background="{StaticResource Used}" CornerRadius="5,0,0,5"/>
+          <Border Grid.Column="1" Background="{StaticResource Review}"/>
+          <Border Grid.Column="2" Background="{StaticResource Junk}"/>
+        </Grid>
+      </Border>
+      <WrapPanel Margin="0,10,0,0">
+        <Border Width="11" Height="11" CornerRadius="3" Background="{StaticResource Junk}" Margin="0,1,7,0"/>
+        <TextBlock x:Name="JunkLegend" FontSize="13" Margin="0,0,20,0"/>
+        <Border Width="11" Height="11" CornerRadius="3" Background="{StaticResource Review}" Margin="0,1,7,0"/>
+        <TextBlock x:Name="ReviewLegend" FontSize="13" Margin="0,0,20,0"/>
+        <Border Width="11" Height="11" CornerRadius="3" Background="{StaticResource Used}" Margin="0,1,7,0"/>
+        <TextBlock Text="Lo demás" FontSize="13" Margin="0,0,20,0"/>
+      </WrapPanel>
+    </StackPanel>
+
+    <Border Grid.Row="1" Background="#E6EBEF">
+      <Grid>
+        <TextBlock x:Name="Message" Margin="28,9" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <ProgressBar x:Name="Progress" IsIndeterminate="True" Height="3" VerticalAlignment="Bottom" BorderThickness="0"
+                     Background="Transparent" Foreground="{StaticResource Junk}" Visibility="Hidden"/>
+      </Grid>
+    </Border>
+
+    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False">
+      <ItemsControl x:Name="Sections" Margin="28,4,28,28" Focusable="False">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Margin="0,20,0,0" Visibility="{Binding Vis}">
+              <TextBlock Text="{Binding Title}" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="19" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding Note}" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,10"/>
+              <Border Background="White" CornerRadius="8" BorderBrush="#DCE2E8" BorderThickness="1,0,1,1">
+                <ItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource RowTemplate}" Focusable="False"/>
+              </Border>
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+  </Grid>
+</Window>
