@@ -107,6 +107,8 @@ namespace Despeja
             const string system = "Es parte de Windows.";
             string p = Clean(path);
             if (p == null) return system;
+            // Windows quita los puntos y espacios finales: "foo." terminaría siendo "foo", otra carpeta.
+            if (!p.Equals(path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return "Tiene un nombre que Windows confunde con otro.";
             string[] parts = p.Split('\\');
             if (parts.Length < 2) return system;
 
